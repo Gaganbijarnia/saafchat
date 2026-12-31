@@ -157,6 +157,7 @@ footer{background:var(--green);color:#d5e5df;padding-block:30px;font-size:14px}
 <div class="two"><label class="f">From<input type="date" id="from"></label><label class="f">To<input type="date" id="to"></label></div>
 <label class="f">Dates in the file are<select id="order"><option value="auto">Detect automatically</option><option value="DMY">Day / month / year</option><option value="MDY">Month / day / year</option><option value="YMD">Year / month / day</option></select></label>
 </details>
+<details id="namebox"><summary>Names</summary><p class="hint">The export uses the names saved on the phone. Type a real name to show it instead. The report also prints the exported name.</p><div id="names"></div></details>
 <details><summary>Letterhead</summary>
 <label class="f">Business name<input id="biz" maxlength="80"></label><label class="f">Contact line<input id="bizc" maxlength="140" placeholder="Email, phone or GSTIN"></label>
 <label class="f">Logo (PNG or JPG)<input type="file" id="logo" accept="image/png,image/jpeg,image/webp" style="padding-top:8px"></label>
@@ -285,13 +286,13 @@ async function load(file){
 }
 function start(s){
   if(S)for(const u of S.urls.values())URL.revokeObjectURL(u);
-  S={urls:new Map(),key:new Set(),hid:new Set(),node:new Map(),cur:-1,...s};
+  S={alias:new Map(),urls:new Map(),key:new Set(),hid:new Set(),node:new Map(),cur:-1,...s};
   S.people=[...new Set(S.msgs.map(m=>m.who).filter(Boolean))];
   S.sug=[];S.msgs.forEach((m,i)=>{if(m.who&&m.text.length<400&&YES.test(m.text)&&!NO.test(m.text))S.sug.push(i)});
-  $('me').replaceChildren(new Option('Nobody','-1'),...S.people.map((p,i)=>new Option(p,i)));
+  $('me').replaceChildren();meList();names();
   const named=/WhatsApp Chat (?:with|-) (.+?)(?: ?\(\d+\))?\.(?:zip|txt)$/i.exec(clean(S.name)),other=S.people.indexOf(S.contact)>=0?S.contact:named?named[1]:'',at2=S.people.indexOf(other);
   $('me').value=S.people.length===2?(at2>=0?1-at2:1):-1;
-  $('title').value=S.sample?'Logo design approval':'Chat record'+(S.people.length===2?': '+S.people.join(' and '):'');
+  $('title').value=S.sample?'Logo design approval':autoTitle();
   $('ref').value=S.sample?'Project 014, sample data':'';
   $('scope').value='all';$('order').value='auto';$('find').value='';$('hits').textContent='';
   if(S.sample)S.key.add(S.msgs.length-1);
@@ -325,7 +326,7 @@ function node(i,imgs){
   const hid=S.hid.has(i);
   b=el('div','m'+(m.who===S.people[+$('me').value]?' me':'')+(m.text.length>900?' long':'')+(S.key.has(i)?' key':'')+(S.cur===i?' on':''));
   b.dataset.i=i;b.tabIndex=-1;
-  const w=el('div','who',mask(m.who));w.append(el('span','at',tag));b.append(w);
+  const w=el('div','who',mask(nm(m.who)));w.append(el('span','at',tag));b.append(w);
   if(hid)b.append(el('div','gone','Hidden by the person who made this report'));
   else{
     if(m.file){
@@ -351,12 +352,12 @@ function head(){
   const inSel=new Set(sel),keys=[...S.key].filter(i=>inSel.has(i)).sort((a,b)=>a-b);
   if(keys.length){
     const k=el('div','keys');k.append(el('h3','','Key messages'));
-    for(const i of keys){const m=M[i],r=el('div','k');r.append(el('div','','#'+(i+1)+', '+(m.t?m.t.toLocaleDateString('en-GB',{dateStyle:'long'}):m.d.join('/'))+', '+m.time+', '+mask(m.who)));
+    for(const i of keys){const m=M[i],r=el('div','k');r.append(el('div','','#'+(i+1)+', '+(m.t?m.t.toLocaleDateString('en-GB',{dateStyle:'long'}):m.d.join('/'))+', '+m.time+', '+mask(nm(m.who))));
       const t=el('div','txt',mask([m.file&&kindOf(m.file)+': '+m.file,m.text].filter(Boolean).join('\n')));t.dir='auto';r.append(t);k.append(r)}
     box.append(k);
   }
   const dl=el('dl','facts'),row=(a,b)=>dl.append(el('dt','',a),el('dd','',b)),dated=sel.filter(i=>M[i].t);
-  row('People',mask(S.people.join(', '))||'None found');
+  row('People',mask(S.people.map(both).join(', '))||'None found');
   if(dated.length){const a=longDay(M[dated[0]].t),b=longDay(M[dated[dated.length-1]].t);row(a===b?'Date shown':'Period shown',a===b?a:a+' to '+b)}
   row('Messages',n<M.length?n+' of '+M.length+' (excerpt: the rest are left out)':n+' (whole export)');
   row('Source file',mask(S.name)+(S.size?', '+S.size.toLocaleString('en-US')+' bytes':''));
@@ -367,6 +368,7 @@ function head(){
   const p=['Message numbers and times come from the export. Dates were read as '+{DMY:'day/month/year',MDY:'month/day/year',YMD:'year/month/day'}[S.order]+'.'];
   if(!S.sure)p.push('The export does not make the day and month order clear.');
   if(keys.length)p.push('Key messages were chosen by the person who made this report.');
+  if(S.alias.size)p.push('Names marked "in the export" were typed in by the person who made this report.');
   if(hid)p.push(hid+(hid>1?' messages are':' message is')+' hidden and marked in place.');
   if($('mask').checked)p.push('Phone numbers and emails are masked where recognised.');
   S.omit=sel.filter(i=>M[i].omit).length;if(S.omit)p.push(S.omit+(S.omit>1?' photos or files were':' photo or file was')+' left out by WhatsApp when the chat was exported.');
@@ -398,7 +400,8 @@ async function draw(){
   }
   if(id!==drawn)return;
   $('save').disabled=!s.sel.length;search(false);
-  const w=[];
+  const w=[],odd=s.people.filter(x=>blank(x)&&!s.alias.has(x));
+  if(odd.length)w.push('The phone has no proper name saved for "'+odd[0]+'". Type it under Names.');
   if(!s.sure)w.push('Check the dates: day and month could be swapped. Set the order under Report.');
   if(s.badDates)w.push(s.badDates+' messages have a date that does not fit this order.');
   if(s.missing)w.push(s.missing+(s.missing>1?' attachments are':' attachment is')+' not in the export.');
@@ -406,7 +409,7 @@ async function draw(){
   if(s.back)w.push('The dates jump backwards '+s.back+(s.back>1?' times':' time')+'. Check for a pasted chat or an edited file.');
   if(bad)w.push(bad+' photos could not be opened.');
   if(s.orphan)w.push(s.orphan+' lines before the first message were skipped.');
-  say((s.sample?'This is a made-up sample. ':'')+s.sel.length.toLocaleString('en-US')+' messages ready. '+w.join(' '),!s.sure||s.badDates>0||s.back>0);
+  say((s.sample?'This is a made-up sample. ':'')+s.sel.length.toLocaleString('en-US')+' messages ready. '+w.join(' '),!s.sure||s.badDates>0||s.back>0||odd.length>0);
 }
 function rehead(){if(!S)return;const h=head();h.id='head';$('head').replaceWith(h)}
 
@@ -430,7 +433,19 @@ function sugs(){
   $('sughint').textContent=all.length?'Marked messages go on page one. '+(S.sug.length?S.sug.length+(S.sug.length>1?' messages look':' message looks')+' like an approval. Read each one before you mark it.':''):'No obvious approvals found. Click any message in the report, then choose Mark as key.';
   $('sug').replaceChildren(...show.map(i=>{
     const m=S.msgs[i],li=el('li'),g=el('button','go',(m.text||m.file||'').slice(0,110)),b=el('button','btn'+(S.key.has(i)?'':' line'),S.key.has(i)?'Marked':'Mark');
-    g.prepend(el('small','','#'+(i+1)+' '+m.who));g.onclick=()=>jump(i);b.setAttribute('aria-pressed',S.key.has(i));b.onclick=()=>toggle('key',i);li.append(g,b);return li}));
+    g.prepend(el('small','','#'+(i+1)+' '+nm(m.who)));g.onclick=()=>jump(i);b.setAttribute('aria-pressed',S.key.has(i));b.onclick=()=>toggle('key',i);li.append(g,b);return li}));
+}
+// ---------- names ----------
+const nm=w=>S.alias.get(w)||w, both=w=>S.alias.has(w)?S.alias.get(w)+' (in the export: '+w+')':w;
+const blank=w=>!/[\p{L}\p{N}]/u.test(w);
+const autoTitle=()=>'Chat record'+(S.people.length===2?': '+S.people.map(nm).join(' and '):'');
+function meList(){const v=$('me').value;$('me').replaceChildren(new Option('Nobody','-1'),...S.people.map((p,i)=>new Option(nm(p),i)));$('me').value=v||'-1'}
+function names(){
+  const need=S.people.some(blank);$('namebox').open=need;
+  $('names').replaceChildren(...S.people.slice(0,60).map((p,i)=>{
+    const l=el('label','f','Saved as "'+p+'"'),t=el('input');t.id='name-'+i;t.maxLength=80;t.placeholder=blank(p)?'Type the real name':'Keep as it is';
+    t.oninput=()=>{const was=autoTitle(),v=t.value.trim();if(v&&v!==p)S.alias.set(p,v);else S.alias.delete(p);if($('title').value===was)$('title').value=autoTitle();meList();sugs();later()};
+    l.append(t);return l}));
 }
 let found=[],at=-1;
 function search(go){
