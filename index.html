@@ -209,7 +209,7 @@ const HEADS=[
 const FILED=/attached|angehängt|adjunto|anexado|allegato|joint|bijgevoegd|bifogad|vedlagt|terlampir|eklendi|прикреплен|прикреплён|संलग्न|첨부|附件|添付|مرفق/i;
 const LEFTOUT=/^<[^<>\n]*(omitted|ausgeschlossen|weggelassen|weggelaten|omitid|omess|omis|oculta|utelämna|utelat|udelad|jätetty pois|hariç|disertakan|без медиа|пропущен|छोड़|हटा|생략|省略|忽略|استبعاد)[^<>\n]*>$|^(image|photo|video|video note|audio|voice message|sticker|GIF|document|contact card) omitted$/i;
 function parseChat(text,names){
-  const out=[];let re=null,cur=null,orphan=0;
+  const out=[];let re=null,cur=null,orphan=0,contact='';
   for(const raw of text.split(/\r\n|\n|\r/)){
     const line=clean(raw).replace(/[\u202f\u00a0]/g,' '),flat=digits(line);
     // The first header decides the format, so a pasted chat in another format stays inside its message.
@@ -220,6 +220,7 @@ function parseChat(text,names){
       cur={d:[h[1],h[2],h[3]],time:h[4].trim(),who:null,text:body};
       const s=(re===HEADS[2]?/^(.{1,80}?) :(?: (.*)|)$/:/^([^:]{1,80}?):(?: (.*)|)$/).exec(body);
       if(s&&!/["“”„«]/.test(s[1])){cur.who=s[1].trim();cur.text=s[2]||''}
+      if(cur.who!==null&&/: ?\u200e/.test(raw)&&/^(Messages and calls are end-to-end encrypted|Messages you send to this (chat|group) .*end-to-end encryption)/.test(cur.text)){contact=cur.who;cur.who=null}
       out.push(cur);
     }else if(cur)cur.text+='\n'+clean(raw);
     else if(line.trim())orphan++;
@@ -235,7 +236,7 @@ function parseChat(text,names){
     }
     if(k){m.file=k[1].trim();m.text=m.text.replace(k[0],'').replace(/ +\n/g,'\n').trim()}
   }
-  return{msgs:out,orphan};
+  return{msgs:out,orphan,contact};
 }
 const year=y=>{const n=y.length<=2?2000+ +y:+y;return n>2400?n-543:n}; // Thai exports count years from 543 BC
 function toDate(d,o){
@@ -288,7 +289,8 @@ function start(s){
   S.people=[...new Set(S.msgs.map(m=>m.who).filter(Boolean))];
   S.sug=[];S.msgs.forEach((m,i)=>{if(m.who&&m.text.length<400&&YES.test(m.text)&&!NO.test(m.text))S.sug.push(i)});
   $('me').replaceChildren(new Option('Nobody','-1'),...S.people.map((p,i)=>new Option(p,i)));
-  $('me').value=S.people.length>1?'1':'-1';
+  const named=/WhatsApp Chat (?:with|-) (.+?)(?: ?\(\d+\))?\.(?:zip|txt)$/i.exec(clean(S.name)),other=S.people.indexOf(S.contact)>=0?S.contact:named?named[1]:'',at2=S.people.indexOf(other);
+  $('me').value=S.people.length===2?(at2>=0?1-at2:1):-1;
   $('title').value=S.sample?'Logo design approval':'Chat record'+(S.people.length===2?': '+S.people.join(' and '):'');
   $('ref').value=S.sample?'Project 014, sample data':'';
   $('scope').value='all';$('order').value='auto';$('find').value='';$('hits').textContent='';
@@ -355,7 +357,7 @@ function head(){
   }
   const dl=el('dl','facts'),row=(a,b)=>dl.append(el('dt','',a),el('dd','',b)),dated=sel.filter(i=>M[i].t);
   row('People',mask(S.people.join(', '))||'None found');
-  if(dated.length)row('Period shown',longDay(M[dated[0]].t)+' to '+longDay(M[dated[dated.length-1]].t));
+  if(dated.length){const a=longDay(M[dated[0]].t),b=longDay(M[dated[dated.length-1]].t);row(a===b?'Date shown':'Period shown',a===b?a:a+' to '+b)}
   row('Messages',n<M.length?n+' of '+M.length+' (excerpt: the rest are left out)':n+' (whole export)');
   row('Source file',mask(S.name)+(S.size?', '+S.size.toLocaleString('en-US')+' bytes':''));
   if(S.hash)row('SHA-256 of source',S.hash);
@@ -444,7 +446,7 @@ let timer;const later=()=>{$('save').disabled=true;clearTimeout(timer);timer=set
 for(const i of['from','to'])$(i).addEventListener('input',later);
 for(const i of['title','ref'])$(i).addEventListener('input',rehead);
 for(const i of['me','pics','mask','scope','style'])$(i).addEventListener('change',draw);
-const paper=()=>$('page').textContent='@page{size:'+$('size').value+';margin:16mm 14mm 18mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:9pt sans-serif;color:#4a5b56}}';
+const paper=()=>$('page').textContent='@page{size:'+$('size').value+';margin:16mm 14mm 18mm;@top-left{content:" "}@top-center{content:" "}@top-right{content:" "}@bottom-left{content:" "}@bottom-center{content:" "}@bottom-right{content:"Page " counter(page) " of " counter(pages);font:9pt sans-serif;color:#4a5b56}}';
 $('size').addEventListener('change',paper);paper();
 $('order').addEventListener('change',()=>{dates(true);draw()});
 $('unhide').onclick=()=>{S.hid.clear();pickMsg(S.cur);draw()};
